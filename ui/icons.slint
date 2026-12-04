@@ -1,0 +1,44 @@
+// Stroke icons adapted from Lucide (ISC License) — 24x24 viewBox, 1.75px stroke, round caps/joins
+import { Palette } from "theme.slint";
+
+export global Icons {
+    // Stacked-disc / page-to-markdown brand mark
+    out property <string> brand: "M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3z M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3 M3 6v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6";
+    // Globe / browser preview
+    out property <string> globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z";
+    // Lightning bolt / direct fetch
+    out property <string> bolt: "M13 2L3 14h9l-1 8 10-12h-9l1-8z";
+    // Download / save markdown
+    out property <string> download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3";
+    // Check / success & toggle
+    out property <string> check: "M20 6L9 17l-5-5";
+    // Alert / error status
+    out property <string> alert: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 8v4 M12 16h.01";
+    // Document / empty output state
+    out property <string> file-text: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8";
+}
+
+export component Icon inherits Rectangle {
+    in property <string> svg-path;
+    in property <color> tint: Palette.ink-2;
+    in property <length> size: 16px;
+    in property <length> stroke-width: 1.75px;
+
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: root.stroke-width;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.svg-path;
+    }
+}

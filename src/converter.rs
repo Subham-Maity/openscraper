@@ -3,7 +3,6 @@
 
 use std::sync::OnceLock;
 
-use ego_tree::NodeRef;
 use scraper::{ElementRef, Html, Node, Selector};
 use tracing::debug;
 use url::Url;
@@ -16,10 +15,10 @@ static MAIN_SEL: OnceLock<Result<Selector, String>> = OnceLock::new();
 static TR_SEL: OnceLock<Result<Selector, String>> = OnceLock::new();
 static CELL_SEL: OnceLock<Result<Selector, String>> = OnceLock::new();
 
-fn compile_selector(
-    cell: &OnceLock<Result<Selector, String>>,
+fn compile_selector<'a>(
+    cell: &'a OnceLock<Result<Selector, String>>,
     pattern: &'static str,
-) -> Result<&Selector, ConvertError> {
+) -> Result<&'a Selector, ConvertError> {
     let res = cell.get_or_init(|| Selector::parse(pattern).map_err(|err| format!("{err:?}")));
     res.as_ref()
         .map_err(|reason| ConvertError::InvalidSelector {
@@ -163,9 +162,7 @@ pub fn html_to_markdown(html: &str, base: &str, main_only: bool) -> Result<Strin
         cell_sel,
     };
 
-    for child in root.children() {
-        walk_node(child, &mut md, &ctx);
-    }
+    walk_children(root, &mut md, &ctx);
 
     let result = md.finish();
     debug!(
@@ -182,193 +179,192 @@ struct WalkContext<'a> {
     cell_sel: &'a Selector,
 }
 
-fn walk_node(node: NodeRef<'_, Node>, md: &mut Md, ctx: &WalkContext<'_>) {
-    match node.value() {
-        Node::Text(text) => {
+fn handle_text(raw: &str, md: &mut Md) {
+    if md.in_pre {
+        md.push_raw(raw);
+        return;
+    }
+    let collapsed = collapse_inline_ws(raw);
+    if collapsed == " " {
+        if !md.buf.is_empty() && !md.buf.ends_with([' ', '\n']) {
+            md.push_inline(" ");
+        }
+    } else if !collapsed.is_empty() {
+        md.push_inline(&collapsed);
+    }
+}
+
+fn walk_children(el: ElementRef<'_>, md: &mut Md, ctx: &WalkContext<'_>) {
+    for child in el.children() {
+        match child.value() {
+            Node::Text(text) => handle_text(&text.text, md),
+            Node::Element(_) => {
+                if let Some(child_el) = ElementRef::wrap(child) {
+                    walk_element(child_el, md, ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn walk_element(el_ref: ElementRef<'_>, md: &mut Md, ctx: &WalkContext<'_>) {
+    let el = el_ref.value();
+    let tag = el.name();
+    if is_ignored_tag(tag, ctx.main_only) {
+        return;
+    }
+
+    match tag {
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let level = tag
+                .strip_prefix('h')
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(1);
+            let heading = one_line(&collect_inline_text(el_ref, ctx));
+            if !heading.is_empty() {
+                md.ensure_blank_line();
+                md.push_line(&format!("{} {heading}", "#".repeat(level)));
+                md.ensure_blank_line();
+            }
+        }
+        "p" => {
+            md.ensure_blank_line();
+            walk_children(el_ref, md, ctx);
+            md.ensure_blank_line();
+        }
+        "br" => {
             if md.in_pre {
-                md.push_raw(&text.text);
-                return;
-            }
-            let collapsed = collapse_inline_ws(&text.text);
-            if collapsed == " " {
-                if !md.buf.is_empty() && !md.buf.ends_with([' ', '\n']) {
-                    md.push_inline(" ");
-                }
-            } else if !collapsed.is_empty() {
-                md.push_inline(&collapsed);
+                md.push_raw("\n");
+            } else {
+                md.push_inline("  \n");
             }
         }
-        Node::Element(el) => {
-            let tag = el.name();
-            if is_ignored_tag(tag, ctx.main_only) {
-                return;
-            }
-
-            let Some(el_ref) = ElementRef::wrap(node) else {
-                return;
-            };
-
-            match tag {
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                    let level = tag
-                        .strip_prefix('h')
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .unwrap_or(1);
-                    let heading = one_line(&collect_inline_text(el_ref, ctx));
-                    if !heading.is_empty() {
-                        md.ensure_blank_line();
-                        md.push_line(&format!("{} {heading}", "#".repeat(level)));
-                        md.ensure_blank_line();
-                    }
-                }
-                "p" => {
-                    md.ensure_blank_line();
-                    for child in node.children() {
-                        walk_node(child, md, ctx);
-                    }
-                    md.ensure_blank_line();
-                }
-                "br" => {
-                    if md.in_pre {
-                        md.push_raw("\n");
-                    } else {
-                        md.push_inline("  \n");
-                    }
-                }
-                "hr" => {
-                    md.ensure_blank_line();
-                    md.push_line("---");
-                    md.ensure_blank_line();
-                }
-                "blockquote" => {
-                    md.ensure_blank_line();
-                    md.blockquote_depth += 1;
-                    for child in node.children() {
-                        walk_node(child, md, ctx);
-                    }
-                    md.blockquote_depth -= 1;
-                    md.ensure_blank_line();
-                }
-                "pre" => {
-                    md.ensure_blank_line();
-                    let lang = detect_code_lang(el_ref);
-                    md.push_line(&format!("```{lang}"));
-                    md.in_pre = true;
-                    let code_text = el_ref.text().collect::<String>();
-                    md.push_raw(code_text.trim_matches('\n'));
-                    md.in_pre = false;
-                    md.ensure_newline();
-                    md.push_line("```");
-                    md.ensure_blank_line();
-                }
-                "code" => {
-                    if md.in_pre {
-                        for child in node.children() {
-                            walk_node(child, md, ctx);
-                        }
-                    } else {
-                        let code = one_line(&el_ref.text().collect::<String>());
-                        if !code.is_empty() {
-                            let fence = if code.contains('`') { "``" } else { "`" };
-                            md.push_inline(&format!("{fence}{code}{fence}"));
-                        }
-                    }
-                }
-                "strong" | "b" => {
-                    let inner = collect_inline_text(el_ref, ctx);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        md.push_inline(&format!("**{trimmed}**"));
-                    }
-                }
-                "em" | "i" => {
-                    let inner = collect_inline_text(el_ref, ctx);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        md.push_inline(&format!("*{trimmed}*"));
-                    }
-                }
-                "del" | "s" => {
-                    let inner = collect_inline_text(el_ref, ctx);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        md.push_inline(&format!("~~{trimmed}~~"));
-                    }
-                }
-                "a" => {
-                    let text = one_line(&collect_inline_text(el_ref, ctx));
-                    let href = el.attr("href").map(str::trim).unwrap_or("");
-                    if href.is_empty() || href.starts_with("javascript:") {
-                        if !text.is_empty() {
-                            md.push_inline(&text);
-                        }
-                    } else {
-                        let resolved = resolve_url(ctx.base_url, href);
-                        let label = if text.is_empty() {
-                            resolved.as_str()
-                        } else {
-                            text.as_str()
-                        };
-                        md.push_inline(&format!("[{label}]({resolved})"));
-                    }
-                }
-                "img" => {
-                    let alt = one_line(el.attr("alt").unwrap_or(""));
-                    let src = el
-                        .attr("srcset")
-                        .and_then(best_from_srcset)
-                        .or_else(|| el.attr("data-src"))
-                        .or_else(|| el.attr("data-lazy-src"))
-                        .or_else(|| el.attr("src"))
-                        .map(str::trim)
-                        .unwrap_or("");
-
-                    if !src.is_empty() && !src.starts_with("data:") {
-                        let resolved = resolve_url(ctx.base_url, src);
-                        md.push_inline(&format!("![{alt}]({resolved})"));
-                    }
-                }
-                "iframe" => {
-                    let src = el.attr("src").map(str::trim).unwrap_or("");
-                    if !src.is_empty() {
-                        let normalized = normalize_embed(src);
-                        let resolved = resolve_url(ctx.base_url, &normalized);
-                        md.ensure_blank_line();
-                        md.push_line(&format!("[Embedded media]({resolved})"));
-                        md.ensure_blank_line();
-                    }
-                }
-                "ul" | "ol" => {
-                    let ordered = tag == "ol";
-                    if md.list_depth == 0 {
-                        md.ensure_blank_line();
-                    }
-                    md.list_depth += 1;
-                    let mut index = 1usize;
-                    for child in node.children() {
-                        if let Some(child_el) = ElementRef::wrap(child) {
-                            if child_el.value().name() == "li" {
-                                render_list_item(child_el, md, ctx, ordered, index);
-                                index += 1;
-                            }
-                        }
-                    }
-                    md.list_depth -= 1;
-                    if md.list_depth == 0 {
-                        md.ensure_blank_line();
-                    }
-                }
-                "table" => {
-                    render_table(el_ref, md, ctx);
-                }
-                _ => {
-                    for child in node.children() {
-                        walk_node(child, md, ctx);
-                    }
+        "hr" => {
+            md.ensure_blank_line();
+            md.push_line("---");
+            md.ensure_blank_line();
+        }
+        "blockquote" => {
+            md.ensure_blank_line();
+            md.blockquote_depth += 1;
+            walk_children(el_ref, md, ctx);
+            md.blockquote_depth -= 1;
+            md.ensure_blank_line();
+        }
+        "pre" => {
+            md.ensure_blank_line();
+            let lang = detect_code_lang(el_ref);
+            md.push_line(&format!("```{lang}"));
+            md.in_pre = true;
+            let code_text = el_ref.text().collect::<String>();
+            md.push_raw(code_text.trim_matches('\n'));
+            md.in_pre = false;
+            md.ensure_newline();
+            md.push_line("```");
+            md.ensure_blank_line();
+        }
+        "code" => {
+            if md.in_pre {
+                walk_children(el_ref, md, ctx);
+            } else {
+                let code = one_line(&el_ref.text().collect::<String>());
+                if !code.is_empty() {
+                    let fence = if code.contains('`') { "``" } else { "`" };
+                    md.push_inline(&format!("{fence}{code}{fence}"));
                 }
             }
         }
-        _ => {}
+        "strong" | "b" => {
+            let inner = collect_inline_text(el_ref, ctx);
+            let trimmed = inner.trim();
+            if !trimmed.is_empty() {
+                md.push_inline(&format!("**{trimmed}**"));
+            }
+        }
+        "em" | "i" => {
+            let inner = collect_inline_text(el_ref, ctx);
+            let trimmed = inner.trim();
+            if !trimmed.is_empty() {
+                md.push_inline(&format!("*{trimmed}*"));
+            }
+        }
+        "del" | "s" => {
+            let inner = collect_inline_text(el_ref, ctx);
+            let trimmed = inner.trim();
+            if !trimmed.is_empty() {
+                md.push_inline(&format!("~~{trimmed}~~"));
+            }
+        }
+        "a" => {
+            let text = one_line(&collect_inline_text(el_ref, ctx));
+            let href = el.attr("href").map(str::trim).unwrap_or("");
+            if href.is_empty() || href.starts_with("javascript:") {
+                if !text.is_empty() {
+                    md.push_inline(&text);
+                }
+            } else {
+                let resolved = resolve_url(ctx.base_url, href);
+                let label = if text.is_empty() {
+                    resolved.as_str()
+                } else {
+                    text.as_str()
+                };
+                md.push_inline(&format!("[{label}]({resolved})"));
+            }
+        }
+        "img" => {
+            let alt = one_line(el.attr("alt").unwrap_or(""));
+            let src = el
+                .attr("srcset")
+                .and_then(best_from_srcset)
+                .or_else(|| el.attr("data-src"))
+                .or_else(|| el.attr("data-lazy-src"))
+                .or_else(|| el.attr("src"))
+                .map(str::trim)
+                .unwrap_or("");
+
+            if !src.is_empty() && !src.starts_with("data:") {
+                let resolved = resolve_url(ctx.base_url, src);
+                md.push_inline(&format!("![{alt}]({resolved})"));
+            }
+        }
+        "iframe" => {
+            let src = el.attr("src").map(str::trim).unwrap_or("");
+            if !src.is_empty() {
+                let normalized = normalize_embed(src);
+                let resolved = resolve_url(ctx.base_url, &normalized);
+                md.ensure_blank_line();
+                md.push_line(&format!("[Embedded media]({resolved})"));
+                md.ensure_blank_line();
+            }
+        }
+        "ul" | "ol" => {
+            let ordered = tag == "ol";
+            if md.list_depth == 0 {
+                md.ensure_blank_line();
+            }
+            md.list_depth += 1;
+            let mut index = 1usize;
+            for child in el_ref.children() {
+                if let Some(child_el) = ElementRef::wrap(child) {
+                    if child_el.value().name() == "li" {
+                        render_list_item(child_el, md, ctx, ordered, index);
+                        index += 1;
+                    }
+                }
+            }
+            md.list_depth -= 1;
+            if md.list_depth == 0 {
+                md.ensure_blank_line();
+            }
+        }
+        "table" => {
+            render_table(el_ref, md, ctx);
+        }
+        _ => {
+            walk_children(el_ref, md, ctx);
+        }
     }
 }
 
@@ -390,13 +386,19 @@ fn render_list_item(
     md.push_inline(&marker);
 
     for child in el.children() {
-        if let Some(child_el) = ElementRef::wrap(child) {
-            let name = child_el.value().name();
-            if name == "ul" || name == "ol" {
-                md.ensure_newline();
+        match child.value() {
+            Node::Text(text) => handle_text(&text.text, md),
+            Node::Element(_) => {
+                if let Some(child_el) = ElementRef::wrap(child) {
+                    let name = child_el.value().name();
+                    if name == "ul" || name == "ol" {
+                        md.ensure_newline();
+                    }
+                    walk_element(child_el, md, ctx);
+                }
             }
+            _ => {}
         }
-        walk_node(child, md, ctx);
     }
     md.ensure_newline();
 }
@@ -433,9 +435,7 @@ fn render_table(table: ElementRef<'_>, md: &mut Md, ctx: &WalkContext<'_>) {
 
 fn collect_inline_text(el: ElementRef<'_>, ctx: &WalkContext<'_>) -> String {
     let mut sub = Md::new();
-    for child in el.children() {
-        walk_node(child, &mut sub, ctx);
-    }
+    walk_children(el, &mut sub, ctx);
     sub.buf
 }
 
