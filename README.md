@@ -26,3 +26,4 @@ cargo build --release
 ```
 
 Built with [Slint](https://slint.dev).
+

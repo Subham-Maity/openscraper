@@ -1,0 +1,31 @@
+[package]
+name = "openscraper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Native desktop web-to-Markdown scraper with interactive WebView preview"
+repository = "https://github.com/Subham-Maity/openscraper"
+
+[dependencies]
+slint = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "fs", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+scraper = "0.22"
+url = "2"
+wry = "0.53"
+tao = "0.34"
+rfd = "0.15"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[build-dependencies]
+slint-build = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = "s"
+

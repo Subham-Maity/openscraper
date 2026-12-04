@@ -1,0 +1,198 @@
+import { Button, CheckBox, LineEdit, TextEdit } from "std-widgets.slint";
+
+global Palette {
+    out property <color> void: #0A0908;
+    out property <color> stone-900: #1C1917;
+    out property <color> stone-800: #292524;
+    out property <color> surface-base: #ffffff08;
+    out property <color> surface-raised: #ffffff0f;
+    out property <color> ink-1: #F5F5F4;
+    out property <color> ink-2: #D6D3D1;
+    out property <color> ink-3: #A8A29E;
+    out property <color> line: #ffffff14;
+    out property <color> line-strong: #ffffff24;
+    out property <color> signal: #A5D8F0;
+    out property <color> on-signal: #0C0A09;
+    out property <color> ok: #9AD7B0;
+    out property <color> bad: #F28B7D;
+}
+
+export component App inherits Window {
+    title: "OpenScraper — Page to Markdown";
+    preferred-width: 980px;
+    preferred-height: 740px;
+    min-width: 640px;
+    min-height: 440px;
+    default-font-size: 14px;
+    background: @linear-gradient(165deg, #1F1B19 0%, #14110F 48%, #0A0908 100%);
+
+    in-out property <string> url;
+    in-out property <string> output;
+    in-out property <string> status: "Paste a URL, then press Preview & Scrape.";
+    in-out property <bool> busy;
+    in-out property <bool> has-error;
+    in-out property <bool> main-only: true;
+
+    callback scrape(string, bool);
+    callback save();
+
+    // Subtle ambient blooms (non-animated, radial-gradient with matching 0-alpha end stops)
+    Rectangle {
+        x: -120px;
+        y: -140px;
+        width: 520px;
+        height: 520px;
+        background: @radial-gradient(circle, #D6B89C14 0%, #D6B89C00 70%);
+    }
+
+    Rectangle {
+        x: parent.width - 380px;
+        y: parent.height - 380px;
+        width: 520px;
+        height: 520px;
+        background: @radial-gradient(circle, #A5D8F00F 0%, #A5D8F000 70%);
+    }
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+
+        // Header
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "OpenScraper";
+                    color: Palette.ink-1;
+                    font-size: 22px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Capture static or JS-rendered pages into clean Markdown";
+                    color: Palette.ink-3;
+                    font-size: 13px;
+                }
+            }
+
+            if root.busy: Rectangle {
+                height: 28px;
+                border-radius: 6px;
+                background: #A5D8F01A;
+                border-width: 1px;
+                border-color: #A5D8F040;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: "Working…";
+                        color: Palette.signal;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // URL Input Bar
+        Rectangle {
+            border-radius: 10px;
+            background: Palette.surface-raised;
+            border-width: 1px;
+            border-color: Palette.line;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        text <=> root.url;
+                        placeholder-text: "https://example.com/blog/my-post/";
+                        enabled: !root.busy;
+                        font-size: 14px;
+                        horizontal-stretch: 1;
+                        accessible-label: "Target page URL";
+                        accepted(t) => { root.scrape(t, true); }
+                    }
+                    Button {
+                        text: "Preview & Scrape";
+                        primary: true;
+                        enabled: !root.busy;
+                        accessible-label: "Open browser preview and scrape page";
+                        clicked => { root.scrape(root.url, true); }
+                    }
+                    Button {
+                        text: "Direct";
+                        enabled: !root.busy;
+                        accessible-label: "Fetch page directly without browser preview";
+                        clicked => { root.scrape(root.url, false); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    CheckBox {
+                        text: "Main content only";
+                        checked <=> root.main-only;
+                        enabled: !root.busy;
+                    }
+                    Button {
+                        text: "Save .md";
+                        enabled: !root.busy && root.output != "";
+                        accessible-label: "Save Markdown output to file";
+                        clicked => { root.save(); }
+                    }
+                    Text {
+                        text: root.status;
+                        color: root.has-error ? Palette.bad : (root.busy ? Palette.signal : Palette.ink-2);
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        // Output Surface
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 10px;
+            background: Palette.surface-base;
+            border-width: 1px;
+            border-color: Palette.line;
+
+            VerticalLayout {
+                padding: 8px;
+                TextEdit {
+                    text: root.output;
+                    read-only: true;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    vertical-stretch: 1;
+                    accessible-label: "Generated Markdown output";
+                }
+            }
+        }
+
+        // Footer attribution
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: "Built with Slint (slint.dev)";
+                color: Palette.ink-3;
+                font-size: 12px;
+            }
+            Text {
+                text: "Tip: .md and .mdx URLs are fetched directly";
+                color: Palette.ink-3;
+                font-size: 12px;
+            }
+        }
+    }
+}
+
