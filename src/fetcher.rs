@@ -52,7 +52,7 @@ pub fn file_name(url: &str) -> String {
         .and_then(|parsed| {
             let last_seg = parsed
                 .path_segments()
-                .and_then(|segments| segments.filter(|s| !s.is_empty()).next_back())
+                .and_then(|mut segments| segments.rfind(|s| !s.is_empty()))
                 .map(str::to_string);
 
             last_seg.or_else(|| parsed.host_str().map(str::to_string))

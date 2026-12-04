@@ -89,12 +89,4 @@ pub enum PreviewError {
     /// Filesystem I/O failure while reading or writing preview output.
     #[error("preview I/O error: {0}")]
     Io(#[from] std::io::Error),
-
-    /// Failed to create the native OS window for the preview.
-    #[error("failed to create preview window: {0}")]
-    WindowBuild(String),
-
-    /// Failed to initialize the WebView inside the preview window.
-    #[error("failed to create preview WebView: {0}")]
-    WebViewBuild(String),
 }
